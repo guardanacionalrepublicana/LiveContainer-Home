@@ -13,28 +13,32 @@ A Dock aceita até quatro apps. Os atalhos que dão lugar às apps continuam dis
 
 O modo completo mantém os separadores e as opções avançadas. Em iOS 15, a barra de separadores também fica visível no ecrã inicial. A multitarefa requer iOS ou iPadOS 16 ou posterior e as extensões da app. Se a multitarefa estiver definida como modo de abertura padrão, o menu de pressão longa mostra a opção de abertura normal.
 
-## Versão de teste 1.1.2
+## Perfis de dispositivo para teste
 
-Esta versão mantém a navegação da 1.1.1 e oferece 27 perfis de modelo para testes locais em apps de 64 bits.
+Esta funcionalidade está em desenvolvimento e precisa de validação num iPhone ou iPad. Aplica-se a apps de teste de 64 bits abertas no LiveContainer; não se aplica ao emulador de 32 bits nem ao SideStore integrado.
 
-1. Mantém o ícone premido e abre as definições da app. Em **Modelo simulado**, escolhe uma família e um modelo. As duas variantes do iPhone 18 Pro Max estão identificadas pelos códigos `iPhone19,7` e `iPhone19,3`. A escolha da versão anterior mantém-se.
-2. Toca em **Verificar perfil local**. O LiveContainer lê a preferência guardada e testa a conversão do código do modelo localmente. Este teste funciona sem abrir a app e sem enviar dados. A informação apresentada por cada app ou serviço pode ser diferente.
-3. Se a app já estiver aberta, fecha todas as janelas dessa app e volta a abri-la. A alteração aplica-se a todos os contentores da mesma instalação. Para desativar a simulação, escolhe **Dispositivo real**.
+1. Nas definições de uma app, abre **Perfis de dispositivo para teste**. Na primeira utilização, o administrador define um código de exatamente oito letras sem acentos ou algarismos para esta instalação do LiveContainer.
+2. Com esse código, o administrador assinala a app como sendo de teste. A classificação é individual por instalação da app e aplica-se aos seus contentores.
+3. O colaborador introduz o email e o motivo e escolhe um modelo e uma versão do iOS. O pedido fica guardado localmente; o email não é enviado nem verificado.
+4. O administrador revê o pedido e insere o código para o aprovar e ativar ou recusar. Um novo pedido invalida a aprovação anterior. É possível revogar a aprovação ou retirar a classificação de teste usando o código.
+5. Fecha todas as janelas da app de teste e volta a abri-la para aplicar um perfil aprovado. A revogação faz regressar futuras consultas suportadas aos valores reais; valores já guardados em memória pela app não podem ser retirados.
 
-Uma preferência inválida pode ser reposta individualmente. Se outra instância já tiver mudado o modelo, o seletor mostra a escolha mais recente antes de permitir que a substituas.
+O código funciona como um controlo de operação, **não como uma garantia de segurança contra apps maliciosas**: as apps alojadas pelo LiveContainer partilham a área da aplicação. Os pedidos, decisões e o código são locais ao dispositivo; não existe verificação da identidade pelo email, administração remota nem registo de auditoria centralizado.
+
+São alteradas algumas consultas diretas do código da app e das bibliotecas nela incluídas: modelo em `uname`/`hw.machine`, versão do produto em `kern.osproductversion`, e determinadas propriedades de `UIDevice` e `NSProcessInfo`. O perfil gera um identificador de fornecedor de teste. Outras consultas, chamadas feitas por bibliotecas do sistema, capacidades físicas, ecrã, rede e provas do dispositivo podem continuar a revelar informação real. O LiveContainer não consegue garantir que todas as informações ou serviços vejam o dispositivo simulado. As opções antigas e independentes de identificador e de SDK mantêm o seu comportamento. O modelo guardado na versão anterior deixa de ser aplicado automaticamente: é necessário criar e aprovar um novo pedido.
 
 ### Outras opções do ecrã inicial
 
 - **Dock**. Desativa **Mostrar Dock** em **… → Personalizar**. As apps fixadas aparecem na grelha e regressam à mesma posição quando reativas a Dock. A barra de janelas da multitarefa continua independente.
 - **Multitarefa**. Duas janelas no canto superior direito do ícone indicam que a app abre em multitarefa por predefinição. A escolha individual tem prioridade sobre a opção geral. O cadeado fica à esquerda.
 
-O perfil é guardado por instalação da app e aplica-se a todos os seus contentores. Atua sobre as consultas diretas a `uname` e `hw.machine` no código da app de 64 bits e das bibliotecas nela incluídas. Outras consultas podem devolver o modelo real. A versão do sistema, os identificadores pessoais, o ecrã e as capacidades físicas mantêm-se. A opção não se aplica ao emulador de 32 bits nem ao SideStore integrado. Consulta a [lista de modelos do DeviceKit](https://github.com/devicekit/DeviceKit/blob/master/Source/Device.generated.swift).
+O catálogo mantém os 27 modelos existentes. As duas variantes do iPhone 18 Pro Max estão identificadas pelos códigos `iPhone19,7` e `iPhone19,3`.
 
 ## Instalação e compilação
 
 Usa a secção **Releases** desta fork para obter a versão Home. Escolhe uma das variantes, com ou sem SideStore. A instalação precisa de assinatura através de um método compatível. Mantém as extensões e faz uma cópia dos dados antes de substituir outra instalação com o mesmo identificador.
 
-O workflow **LiveContainer Home** no GitHub Actions compila as duas variantes. Só publica a versão de teste `home-v1.1.2` quando executado em `main` com **publish** ativo. O Codemagic executa os mesmos testes e prepara os ficheiros sem publicar. A publicação inclui o código da revisão compilada, o submódulo fixado e as somas SHA-256.
+O workflow **LiveContainer Home** no GitHub Actions compila as duas variantes e disponibiliza-as como artefactos. Deixa **publish** desativado para não criar uma release. O Codemagic executa os mesmos testes e prepara os ficheiros sem publicar.
 
 Para compilar numa cópia Git limpa em macOS com Xcode 27.2 e Homebrew, inicializa os submódulos e executa `bash HomeBuild/build.sh`. Os testes de lógica também correm em Linux com Swift e Python 3 através de `bash HomeTests/run.sh`. A [lista de testes em dispositivo](HomeTests/DEVICE.md) identifica o que ainda exige verificação em iPhone ou iPad.
 
