@@ -256,7 +256,7 @@ struct LCAppSettingsView: View {
             
             // LiveContainer Home • 2026-12-18
             if !model.uiIs32bit {
-                LCDeviceProfileSection(model: model)
+                LCTestSpoofEntry(model: model)
             }
 
             Section {
