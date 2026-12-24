@@ -57,10 +57,17 @@ static inline int LCReadMachine(const char *machine, void *out, size_t *length) 
 #include <sys/utsname.h>
 
 static const char *lcGuestMachine;
+// Set only for an explicitly approved local test profile.
+static const char *lcGuestProductVersion;
+static bool (*lcGuestTestAuthorized)(void);
+
+static inline bool LCGuestOverrideEnabled(void) {
+    return lcGuestTestAuthorized && lcGuestTestAuthorized();
+}
 
 static int LCGuestUname(struct utsname *value) {
     int result = uname(value);
-    if (result == 0) {
+    if (result == 0 && LCGuestOverrideEnabled()) {
         memset(value->machine, 0, sizeof(value->machine));
         strlcpy(value->machine, lcGuestMachine, sizeof(value->machine));
     }
@@ -68,14 +75,18 @@ static int LCGuestUname(struct utsname *value) {
 }
 
 static int LCGuestSysctlByName(const char *name, void *out, size_t *length, void *input, size_t size) {
-    if (name && !input && !size && length && strcmp(name, "hw.machine") == 0) {
+    if (name && !input && !size && length && strcmp(name, "hw.machine") == 0 && LCGuestOverrideEnabled()) {
         return LCReadMachine(lcGuestMachine, out, length);
+    }
+    if (name && lcGuestProductVersion && !input && !size && length &&
+        strcmp(name, "kern.osproductversion") == 0 && LCGuestOverrideEnabled()) {
+        return LCReadMachine(lcGuestProductVersion, out, length);
     }
     return sysctlbyname(name, out, length, input, size);
 }
 
 static int LCGuestSysctl(int *key, unsigned int count, void *out, size_t *length, void *input, size_t size) {
-    if (key && count == 2 && key[0] == CTL_HW && key[1] == HW_MACHINE && !input && !size && length) {
+    if (key && count == 2 && key[0] == CTL_HW && key[1] == HW_MACHINE && !input && !size && length && LCGuestOverrideEnabled()) {
         return LCReadMachine(lcGuestMachine, out, length);
     }
     return sysctl(key, count, out, length, input, size);

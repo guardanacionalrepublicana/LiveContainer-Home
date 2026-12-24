@@ -15,6 +15,7 @@
 #include <sys/mman.h>
 #include <limits.h>
 #include "LCDeviceModel.h"
+#include "LCTestProfile.h"
 #include <stdlib.h>
 #include "../litehook/src/litehook.h"
 #import "Tweaks/Tweaks.h"
@@ -346,16 +347,148 @@ static void LCApplyGuestModel(const struct mach_header *header, intptr_t slide) 
     litehook_rebind_symbol(guest, sysctl, LCGuestSysctl, NULL);
 }
 
-static void LCConfigureGuestModel(NSString *bundle, id profile) {
-    if (![profile isKindOfClass:NSString.class]) return;
+static BOOL LCConfigureGuestModel(NSString *bundle, id profile) {
+    if (![profile isKindOfClass:NSString.class]) return NO;
     const char *machine = LCSelectedMachine([profile UTF8String]);
-    if (!machine || strlen(machine) != [profile length]) return;
+    if (!machine || strlen(machine) != [profile length]) return NO;
     NSString *resolved = bundle.stringByResolvingSymlinksInPath;
     const char *path = resolved.fileSystemRepresentation;
-    if (!path || strlcpy(lcModelBundle, path, sizeof(lcModelBundle)) >= sizeof(lcModelBundle)) return;
+    if (!path || strlcpy(lcModelBundle, path, sizeof(lcModelBundle)) >= sizeof(lcModelBundle)) return NO;
     lcGuestMachine = machine;
     _dyld_register_func_for_add_image(LCApplyGuestModel);
+    return YES;
 }
+
+// App code is in the guest bundle, whereas UIKit/Foundation and the host are
+// outside it. These overrides intentionally cover only calls made from guest
+// images; they do not claim to emulate an entire device or its hardware.
+static NSString *lcTestVersionText;
+static NSUUID *lcTestVendorID;
+static LCTestVersion lcTestVersion;
+static NSString *lcTestProfilePath;
+static NSString *lcTestBundleName;
+static NSDictionary *lcTestApprovedRequest;
+static NSString *(*lcOriginalSystemVersion)(id, SEL);
+static NSString *(*lcOriginalDeviceName)(id, SEL);
+static NSString *(*lcOriginalDeviceModel)(id, SEL);
+static NSString *(*lcOriginalLocalizedModel)(id, SEL);
+static NSUUID *(*lcOriginalVendorID)(id, SEL);
+static NSOperatingSystemVersion (*lcOriginalOSVersion)(id, SEL);
+static NSString *(*lcOriginalOSVersionString)(id, SEL);
+static BOOL (*lcOriginalIsOSAtLeast)(id, SEL, NSOperatingSystemVersion);
+
+// Re-read the approval so that revocation stops future API overrides in an
+// already-running guest. Values already cached by the guest cannot be recalled.
+static bool LCTestStillAuthorized(void) {
+    @autoreleasepool {
+        NSDictionary *record = [NSDictionary dictionaryWithContentsOfFile:lcTestProfilePath];
+        NSDictionary *request = [record isKindOfClass:NSDictionary.class] ? record[@"request"] : nil;
+        return [record[@"formatVersion"] isKindOfClass:NSNumber.class] &&
+            [record[@"formatVersion"] integerValue] == 1 &&
+            [record[@"isTestApp"] isKindOfClass:NSNumber.class] && [record[@"isTestApp"] boolValue] &&
+            [record[@"bundleName"] isEqual:lcTestBundleName] &&
+            [request isKindOfClass:NSDictionary.class] && [request isEqualToDictionary:lcTestApprovedRequest] &&
+            [record[@"approvedRequestID"] isEqual:lcTestApprovedRequest[@"id"]];
+    }
+}
+
+static BOOL LCTestCallerIsGuest(const void *returnAddress) {
+    Dl_info image = {0};
+    return returnAddress && dladdr(returnAddress, &image) &&
+        LCImageInGuest(lcModelBundle, image.dli_fname) && LCTestStillAuthorized();
+}
+
+static NSString *LCTestSystemVersion(id self, SEL selector) {
+    return LCTestCallerIsGuest(__builtin_return_address(0)) ? lcTestVersionText : lcOriginalSystemVersion(self, selector);
+}
+static NSString *LCTestDeviceName(id self, SEL selector) {
+    return LCTestCallerIsGuest(__builtin_return_address(0)) ? @"iPhone" : lcOriginalDeviceName(self, selector);
+}
+static NSString *LCTestDeviceModel(id self, SEL selector) {
+    return LCTestCallerIsGuest(__builtin_return_address(0)) ? @"iPhone" : lcOriginalDeviceModel(self, selector);
+}
+static NSString *LCTestLocalizedModel(id self, SEL selector) {
+    return LCTestCallerIsGuest(__builtin_return_address(0)) ? @"iPhone" : lcOriginalLocalizedModel(self, selector);
+}
+static NSUUID *LCTestVendorIdentifier(id self, SEL selector) {
+    return LCTestCallerIsGuest(__builtin_return_address(0)) ? lcTestVendorID : lcOriginalVendorID(self, selector);
+}
+static NSOperatingSystemVersion LCTestOperatingSystemVersion(id self, SEL selector) {
+    if (LCTestCallerIsGuest(__builtin_return_address(0))) {
+        return (NSOperatingSystemVersion){lcTestVersion.major, lcTestVersion.minor, lcTestVersion.patch};
+    }
+    return lcOriginalOSVersion(self, selector);
+}
+static NSString *LCTestOperatingSystemVersionString(id self, SEL selector) {
+    if (LCTestCallerIsGuest(__builtin_return_address(0))) {
+        return [NSString stringWithFormat:@"Version %@", lcTestVersionText];
+    }
+    return lcOriginalOSVersionString(self, selector);
+}
+static BOOL LCTestIsOperatingSystemAtLeast(id self, SEL selector, NSOperatingSystemVersion requested) {
+    if (!LCTestCallerIsGuest(__builtin_return_address(0))) return lcOriginalIsOSAtLeast(self, selector, requested);
+    if (lcTestVersion.major != requested.majorVersion) return lcTestVersion.major > requested.majorVersion;
+    if (lcTestVersion.minor != requested.minorVersion) return lcTestVersion.minor > requested.minorVersion;
+    return lcTestVersion.patch >= requested.patchVersion;
+}
+
+#define LC_REPLACE_TEST_METHOD(cls, name, replacement, original) do { \
+    Method lcMethod = class_getInstanceMethod((cls), (name)); \
+    if (lcMethod) (original) = (__typeof__(original))method_setImplementation(lcMethod, (IMP)(replacement)); \
+} while (0)
+
+static BOOL LCIsTestString(id value) {
+    return [value isKindOfClass:NSString.class] && [value length] > 0;
+}
+
+static void LCConfigureApprovedTestProfile(NSString *bundle) {
+    NSString *file = [bundle stringByAppendingPathComponent:@"LCTestSpoof.plist"];
+    NSDictionary *record = [NSDictionary dictionaryWithContentsOfFile:file];
+    if (![record isKindOfClass:NSDictionary.class] || ![record[@"formatVersion"] isKindOfClass:NSNumber.class] ||
+        [record[@"formatVersion"] integerValue] != 1 ||
+        ![record[@"isTestApp"] isKindOfClass:NSNumber.class]) return;
+    NSDictionary *request = record[@"request"];
+    if (![request isKindOfClass:NSDictionary.class]) return;
+    NSString *requestID = request[@"id"], *approved = record[@"approvedRequestID"];
+    NSString *email = request[@"email"], *reason = request[@"reason"];
+    NSString *boundBundle = record[@"bundleName"], *model = request[@"model"];
+    NSString *version = request[@"osVersion"], *vendorID = request[@"vendorID"];
+    if (!LCIsTestString(requestID) || !LCIsTestString(approved) || !LCIsTestString(email) ||
+        !LCIsTestString(reason) || !LCIsTestString(boundBundle) || !LCIsTestString(model) ||
+        !LCIsTestString(version) || !LCIsTestString(vendorID) ||
+        ![[NSUUID alloc] initWithUUIDString:requestID] ||
+        [email rangeOfString:@"@"].location == NSNotFound ||
+        !LCTestProfileApproved([record[@"isTestApp"] boolValue], requestID.UTF8String,
+                               approved.UTF8String, email.UTF8String, reason.UTF8String,
+                               boundBundle.UTF8String, bundle.lastPathComponent.UTF8String)) return;
+    NSUUID *uuid = [[NSUUID alloc] initWithUUIDString:vendorID];
+    if (!uuid || strlen(version.UTF8String) != version.length ||
+        !LCParseTestVersion(version.UTF8String, &lcTestVersion)) return;
+    lcTestVersionText = [version copy];
+    lcTestVendorID = uuid;
+    lcTestProfilePath = [file copy];
+    lcTestBundleName = [boundBundle copy];
+    lcTestApprovedRequest = [request copy];
+    lcGuestProductVersion = lcTestVersionText.UTF8String;
+    lcGuestTestAuthorized = LCTestStillAuthorized;
+    if (!LCConfigureGuestModel(bundle, model)) {
+        lcGuestProductVersion = NULL;
+        lcGuestTestAuthorized = NULL;
+        return;
+    }
+
+    Class device = object_getClass(UIDevice.currentDevice);
+    LC_REPLACE_TEST_METHOD(device, @selector(systemVersion), LCTestSystemVersion, lcOriginalSystemVersion);
+    LC_REPLACE_TEST_METHOD(device, @selector(name), LCTestDeviceName, lcOriginalDeviceName);
+    LC_REPLACE_TEST_METHOD(device, @selector(model), LCTestDeviceModel, lcOriginalDeviceModel);
+    LC_REPLACE_TEST_METHOD(device, @selector(localizedModel), LCTestLocalizedModel, lcOriginalLocalizedModel);
+    LC_REPLACE_TEST_METHOD(device, @selector(identifierForVendor), LCTestVendorIdentifier, lcOriginalVendorID);
+    Class process = object_getClass(NSProcessInfo.processInfo);
+    LC_REPLACE_TEST_METHOD(process, @selector(operatingSystemVersion), LCTestOperatingSystemVersion, lcOriginalOSVersion);
+    LC_REPLACE_TEST_METHOD(process, @selector(operatingSystemVersionString), LCTestOperatingSystemVersionString, lcOriginalOSVersionString);
+    LC_REPLACE_TEST_METHOD(process, @selector(isOperatingSystemAtLeastVersion:), LCTestIsOperatingSystemAtLeast, lcOriginalIsOSAtLeast);
+}
+#undef LC_REPLACE_TEST_METHOD
 
 static NSString* invokeAppMain(NSString *selectedApp, NSString *selectedContainer, int argc, char *argv[]) {
     NSString *appError = nil;
@@ -679,9 +812,9 @@ static NSString* invokeAppMain(NSString *selectedApp, NSString *selectedContaine
         tweakLoaderLoaded = true;
     }
     
-    if (!isSideStore && !is32bit) {
-        LCConfigureGuestModel(bundlePath, guestAppInfo[@"LCDeviceModelIdentifier"]);
-    }
+    // Legacy LCDeviceModelIdentifier is deliberately not applied without a
+    // test classification and an approval for the current request.
+    if (!isSideStore && !is32bit) LCConfigureApprovedTestProfile(bundlePath);
 
     // Preload executable to bypass RT_NOLOAD
     appMainImageIndex = _dyld_image_count();
