@@ -1,9 +1,38 @@
 // Exercise the same identifier, bundle and buffer logic used by LCBootstrap.
 #include "../LiveContainer/LCDeviceModel.h"
+#include "../LiveContainer/LCTestProfile.h"
 #include <assert.h>
 #include <stdio.h>
 
+#ifdef __APPLE__
+static bool testAuthorization = true;
+static bool authorizedForTest(void) { return testAuthorization; }
+#endif
+
 int main(void) {
+    LCTestVersion version = {0};
+    assert(LCParseTestVersion("18.1", &version));
+    assert(version.major == 18 && version.minor == 1 && version.patch == 0);
+    assert(LCParseTestVersion("27.3.2", &version));
+    assert(LCTestVersionAtLeast(version, (LCTestVersion){27, 3, 1}));
+    assert(LCTestVersionAtLeast(version, (LCTestVersion){27, 3, 2}));
+    assert(!LCTestVersionAtLeast(version, (LCTestVersion){27, 4, 0}));
+    const char *invalidVersions[] = {"", "18", "18.", "18..1", ".18.1", "18.1.1.1",
+                                     "18.1beta", " 18.1", "1.1", "100.1", "18.100", "18.-1"};
+    for (size_t i = 0; i < sizeof(invalidVersions) / sizeof(invalidVersions[0]); ++i)
+        assert(!LCParseTestVersion(invalidVersions[i], &version));
+    assert(!LCParseTestVersion(NULL, &version) && !LCParseTestVersion("18.1", NULL));
+    assert(LCTestProfileApproved(true, "request-1", "request-1", "a@example.com", "QA", "A.app", "A.app"));
+    assert(!LCTestProfileApproved(false, "request-1", "request-1", "a@example.com", "QA", "A.app", "A.app"));
+    assert(!LCTestProfileApproved(true, "request-2", "request-1", "a@example.com", "QA", "A.app", "A.app"));
+    assert(!LCTestProfileApproved(true, "request-1", NULL, "a@example.com", "QA", "A.app", "A.app"));
+    assert(!LCTestProfileApproved(true, "request-1", "request-1", "", "QA", "A.app", "A.app"));
+    assert(!LCTestProfileApproved(true, "request-1", "request-1", "a@example.com", "", "A.app", "A.app"));
+    assert(!LCTestProfileApproved(true, "request-1", "request-1", "a@example.com", "QA", "A.app", "B.app"));
+    puts("OK: test request approval and version validation");
+#ifdef __APPLE__
+    lcGuestTestAuthorized = authorizedForTest;
+#endif
     const char *const profiles[] = {
         "iPhone19,7", "iPhone19,3", "iPhone19,2", "iPhone19,4", "iPhone18,2",
         "iPhone18,1", "iPhone18,3", "iPhone18,4", "iPhone18,5", "iPhone17,2",
@@ -74,6 +103,12 @@ int main(void) {
     memset(out, 0, sizeof(out));
     size = sizeof(out);
     assert(LCGuestSysctl(key, 2, out, &size, NULL, 0) == 0 && size == count && !strcmp(out, machine));
+    lcGuestProductVersion = "18.1";
+    size = sizeof(out);
+    assert(LCGuestSysctlByName("kern.osproductversion", out, &size, NULL, 0) == 0 && !strcmp(out, "18.1"));
+    testAuthorization = false;
+    assert(LCGuestUname(&guest) == 0 && strcmp(guest.machine, actual.machine) == 0);
+    testAuthorization = true;
     int cpu = 0, baseline = 0;
     size = sizeof(cpu);
     assert(LCGuestSysctlByName("hw.ncpu", &cpu, &size, NULL, 0) == 0);

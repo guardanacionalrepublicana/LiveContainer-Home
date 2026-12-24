@@ -34,6 +34,16 @@ assert set(catalog_codes) == set(identifiers.findall(runtime)) == set(identifier
 assert "LCDeviceModelIdentifier" in profiles and "LCDeviceModelIdentifier" in Path("LiveContainer/LCBootstrap.m").read_text()
 print("OK: device profile identifiers match")
 
+test_keys = set(re.findall(r'"(lc\.test\.\w+)"', sources))
+assert test_keys == {key for key in catalog if key.startswith("lc.test.")}
+for key in test_keys:
+    for locale in ("en", "pt-PT", "pt-BR"):
+        assert catalog[key]["localizations"][locale]["stringUnit"]["value"].strip(), (key, locale)
+bootstrap = Path("LiveContainer/LCBootstrap.m").read_text()
+assert "LCConfigureApprovedTestProfile(bundlePath)" in bootstrap
+assert "LCConfigureGuestModel(bundlePath, guestAppInfo" not in bootstrap
+print(f"OK: {len(test_keys)} test-profile strings and approved launch path")
+
 views = Path("LiveContainerSwiftUI/Views")
 # This profile-only pre-release must preserve the tested 1.1.1 launcher.
 navigation_111 = {

@@ -6,6 +6,9 @@ trap 'rm -rf "$work"' EXIT
 swiftc -swift-version 5 -O -warnings-as-errors LiveContainerSwiftUI/Views/AppList/LCHomeLayout.swift \
     LiveContainerSwiftUI/Models/LCDeviceProfile.swift HomeTests/main.swift -o "$work/home-tests"
 "$work/home-tests"
+swiftc -swift-version 5 -O -warnings-as-errors LiveContainerSwiftUI/Models/LCTestPolicyStore.swift \
+    HomeTests/test-profile.swift -o "$work/profile-tests"
+"$work/profile-tests"
 cc -std=gnu11 -Wall -Wextra -Werror HomeTests/model.c -o "$work/model-tests"
 "$work/model-tests"
 find LiveContainerSwiftUI -type f -name '*.swift' -print0 | xargs -0 swiftc -frontend -parse -target arm64-apple-ios15.0
